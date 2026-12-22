@@ -9,6 +9,7 @@
 # A cell is workload:closed:connections:pipeline or workload:open:connections:rate, where rate is
 # requests/s, or a % of the median b:closed:connections:1 of the first server in the same call.
 # With -s, repetitions alternate between the servers, and two servers are compared.
+# A server whose file name starts with "valkey" is driven over RESP: -s "zig-out/bin/kvz src/benchmarks/valkey.sh".
 set -euo pipefail
 
 # a server already running on this port must not get the connections
@@ -63,8 +64,9 @@ for cell in "${cells[@]}"; do
             taskset -c $SERVER_CPU "$server" &
             pid=$!
             until (: </dev/tcp/127.0.0.1/25556) 2>/dev/null; do kill -0 "$pid"; sleep 0.05; done
+            [[ ${server##*/} == valkey* ]] && resp=(--resp) || resp=()
             if out=$(taskset -c $CLIENT_CPU zig-out/bin/bench --workload "$workload" --conns "$conns" \
-                --warmup "$warmup" --seconds "$seconds" --pid "$pid" "${args[@]}"); then
+                --warmup "$warmup" --seconds "$seconds" --pid "$pid" "${args[@]}" "${resp[@]}"); then
                 [[ -n $rows ]] || printf '%s\nserver\tcommit\t%s\tgovernor\tno_turbo\n' \
                     "$(grep '^#' <<<"$out")" "$(tail -n 2 <<<"$out" | head -n 1)" >&2
                 row=$(printf '%s\t%s\t%s\t%s\t%s' "$server" "$commit" "$(tail -n 1 <<<"$out")" "$governor" "$no_turbo")
