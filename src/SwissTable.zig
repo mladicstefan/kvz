@@ -94,6 +94,7 @@ fn randomSeed(io: std.Io) !Hash {
 }
 
 pub fn init(capacity_log2: u8, allocator: std.mem.Allocator, io: std.Io) !Store {
+    std.lang.assert(capacity_log2 >= std.math.log2(GROUP_SIZE)); //at least one group
     const capacity = @as(usize, 1) << @as(std.math.Log2Int(usize), @intCast(capacity_log2));
     const control = try allocator.alloc(Metadata, capacity);
     const slots = try allocator.alloc(Entry, capacity);
@@ -215,6 +216,7 @@ pub fn del(self: *@This(), key: []const u8) bool {
 }
 
 pub fn put(self: *@This(), key: []const u8, value: u64) error{OutOfMemory}!void {
+    std.lang.assert(key.len <= MAX_KEY_LEN); //the parser rejects longer lines
     const hash = hashIt(self.seed, key);
     if (lookup(self.*, key, hash)) |i| {
         self.slots[i].V = value;
