@@ -11,7 +11,7 @@
 # With -s, repetitions alternate between the servers, and two servers are compared.
 set -euo pipefail
 
-# the server sets SO_REUSEPORT, so another one on this port would silently take some connections
+# a server already running on this port must not get the connections
 [[ ${KVZ_BENCH_NETNS:-} ]] ||
     KVZ_BENCH_NETNS=1 exec unshare -rn sh -c 'ip link set lo up && exec "$@"' sh "$0" "$@"
 
