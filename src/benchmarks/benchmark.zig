@@ -1,5 +1,5 @@
-//! Load generator for a running kvz server: YCSB A/B/C mixes and a pool shaped like Facebook's
-//! USR. Workloads, constants and method are the "Recommendation" of
+//! Load generator for a running kvz server, or with --resp a Redis-compatible one: YCSB A/B/C
+//! mixes and a pool shaped like Facebook's USR. Workloads, constants and method are the "Recommendation" of
 //! docs/research/kv-benchmarks.md; section names in comments refer to that note.
 const std = @import("std");
 const linux = std.os.linux;
@@ -24,6 +24,8 @@ const Options = struct {
     seconds: u32 = 30,
     /// The server, for its CPU use.
     pid: u32 = 0,
+    /// Speak the Redis protocol instead of kvz's.
+    resp: bool = false,
 };
 
 const Workload = enum {
@@ -52,24 +54,36 @@ const Workload = enum {
     }
 };
 
-const Request = struct {
-    line: [32]u8, // the longest is 31 bytes and '\n'
-    len: u8,
-    /// The value a GET must return; 0 for a SET, which must return "+".
-    want: u16,
+/// `resp` is known at compile time so that it costs the kvz path nothing.
+fn Request(comptime resp: bool) type {
+    return struct {
+        line: [if (resp) 52 else 32]u8, // the longest is 52, or 31 bytes and '\n'
+        len: u8,
+        /// The value a GET must return; 0 for a SET, which must return "+".
+        want: u16,
 
-    fn init(op: enum { GET, SET }, w: Workload, record: u64) !Request {
-        var r: Request = undefined;
-        var out: std.Io.Writer = .fixed(&r.line);
-        try out.print("{t} ", .{op});
-        try w.writeKey(record, &out);
-        if (op == .SET) try out.print(" {d}", .{w.value(record)});
-        try out.writeByte('\n');
-        r.len = @intCast(out.end);
-        r.want = if (op == .SET) 0 else w.value(record);
-        return r;
-    }
-};
+        fn init(op: enum { GET, SET }, w: Workload, record: u64) !@This() {
+            var r: @This() = undefined;
+            var out: std.Io.Writer = .fixed(&r.line);
+            if (resp) {
+                var text: [24]u8 = undefined;
+                var key: std.Io.Writer = .fixed(&text);
+                try w.writeKey(record, &key);
+                try out.print("*{d}\r\n$3\r\n{t}\r\n${d}\r\n{s}\r\n", .{ @as(u8, if (op == .SET) 3 else 2), op, key.end, key.buffered() });
+                // values have 2 digits in usr and 3 in the others
+                if (op == .SET) try out.print("${d}\r\n{d}\r\n", .{ @as(u8, if (w == .usr) 2 else 3), w.value(record) });
+            } else {
+                try out.print("{t} ", .{op});
+                try w.writeKey(record, &out);
+                if (op == .SET) try out.print(" {d}", .{w.value(record)});
+                try out.writeByte('\n');
+            }
+            r.len = @intCast(out.end);
+            r.want = if (op == .SET) 0 else w.value(record);
+            return r;
+        }
+    };
+}
 
 // "Key generator": YCSB's FNV-1a and scrambled zipfian
 fn fnv(v: u64) u64 {
@@ -139,14 +153,14 @@ const Conn = struct {
     asked: usize = 0,
     answered: usize = 0,
     /// Requests not yet taken by the kernel: `out[out_start..out_end]`.
-    out: [MAX_IN_FLIGHT * 32]u8 = undefined,
+    out: [MAX_IN_FLIGHT * 52]u8 = undefined,
     out_start: usize = 0,
     out_end: usize = 0,
     /// A reply line that has not fully arrived.
     line: [24]u8 = undefined,
     line_len: usize = 0,
 
-    fn ask(c: *Conn, r: *const Request, start: u64) !void {
+    fn ask(c: *Conn, r: anytype, start: u64) !void {
         if (c.asked - c.answered == MAX_IN_FLIGHT) return error.Overloaded;
         c.pending[c.asked % MAX_IN_FLIGHT] = .{ .start = start, .want = r.want };
         c.asked += 1;
@@ -175,8 +189,9 @@ const Conn = struct {
     }
 
     /// The start time of the request this byte completes the reply to, if it does.
-    fn take(c: *Conn, byte: u8) !?u64 {
-        if (byte != '\n') {
+    fn take(c: *Conn, comptime resp: bool, byte: u8) !?u64 {
+        // the first of the two lines of a hit is "$3\r\n"; a miss, "$-1\r\n", is one line
+        if (byte != '\n' or (resp and c.line_len == 3 and c.line[0] == '$')) {
             if (c.line_len == c.line.len) return error.WrongReply;
             c.line[c.line_len] = byte;
             c.line_len += 1;
@@ -191,9 +206,9 @@ const Conn = struct {
         const p = c.pending[c.answered % MAX_IN_FLIGHT];
         c.answered += 1;
         const ok = if (p.want == 0)
-            std.mem.eql(u8, reply, "+")
+            std.mem.eql(u8, reply, if (resp) "+OK\r" else "+")
         else
-            (std.fmt.parseInt(u16, reply, 10) catch 0) == p.want;
+            (std.fmt.parseInt(u16, if (resp) bulk(reply) else reply, 10) catch 0) == p.want;
         if (!ok) {
             std.debug.print("reply '{s}', wanted {d} (0 is '+')\n", .{ reply, p.want });
             return error.WrongReply;
@@ -201,6 +216,15 @@ const Conn = struct {
         return p.start;
     }
 };
+
+/// The value in "$3\r\n123\r", a RESP hit without its last '\n'; "" for any other reply.
+fn bulk(reply: []const u8) []const u8 {
+    if (reply.len < 6) return "";
+    const value = reply[4 .. reply.len - 1];
+    const framed = reply[0] == '$' and reply[1] == '0' + value.len and
+        std.mem.eql(u8, reply[2..4], "\r\n") and reply[reply.len - 1] == '\r';
+    return if (framed) value else "";
+}
 
 const Result = struct {
     latency: Histogram = .{},
@@ -242,7 +266,7 @@ const Client = struct {
 
     /// Plays `requests` until the time is up, or once if `o` is null, then waits for every reply.
     /// A sample counts if its request started in the measured window, however late the reply.
-    fn play(c: Client, requests: []const Request, o: ?Options, result: *Result) !void {
+    fn play(c: Client, comptime resp: bool, requests: []const Request(resp), o: ?Options, result: *Result) !void {
         const opts = o orelse Options{ .pipeline = LOAD_PIPELINE };
         const open = opts.rate != 0;
         const mean_gap = 1e9 / @as(f64, @floatFromInt(@max(opts.rate, 1)));
@@ -315,7 +339,7 @@ const Client = struct {
                 }
                 last_reply = c.now();
                 for (buf[0..got]) |byte| {
-                    const start = try conn.take(byte) orelse continue;
+                    const start = try conn.take(resp, byte) orelse continue;
                     in_flight -= 1;
                     if (start >= from and start < to) result.latency.record(last_reply - start);
                     if (last_reply >= from and last_reply < to) result.replies += 1;
@@ -372,6 +396,10 @@ fn parseOptions(args: std.process.Args) !Options {
         const s = @typeInfo(Options).@"struct";
         inline for (s.field_names, s.field_types) |name, T| {
             if (std.mem.eql(u8, arg, "--" ++ name)) {
+                if (T == bool) {
+                    @field(o, name) = true;
+                    continue :next;
+                }
                 const text = it.next() orelse return error.MissingValue;
                 @field(o, name) = if (T == Workload)
                     std.meta.stringToEnum(Workload, text) orelse return error.UnknownWorkload
@@ -389,16 +417,20 @@ fn parseOptions(args: std.process.Args) !Options {
 }
 
 pub fn main(init: std.process.Init) !void {
+    const o = try parseOptions(init.minimal.args);
+    return if (o.resp) run(true, init, o) else run(false, init, o);
+}
+
+fn run(comptime resp: bool, init: std.process.Init, o: Options) !void {
     const io = init.io;
     const arena = init.arena.allocator();
-    const o = try parseOptions(init.minimal.args);
 
-    const inserts = try arena.alloc(Request, RECORDS);
+    const inserts = try arena.alloc(Request(resp), RECORDS);
     for (inserts, 0..) |*r, i| r.* = try .init(.SET, o.workload, i);
     // shortcut: fixed seed, so every repetition plays the same operations
     var prng: std.Random.DefaultPrng = .init(0);
     const random = prng.random();
-    const requests = try arena.alloc(Request, OPERATIONS);
+    const requests = try arena.alloc(Request(resp), OPERATIONS);
     for (requests) |*r| {
         r.* = try .init(if (random.float(f64) < o.workload.setShare()) .SET else .GET, o.workload, nextRecord(random));
     }
@@ -407,12 +439,12 @@ pub fn main(init: std.process.Init) !void {
     result.* = .{};
     // closed again before the run: the server may serve only one connection at a time
     const loader: Client = try .connect(io, arena, 1);
-    try loader.play(inserts, null, result);
+    try loader.play(resp, inserts, null, result);
     loader.close();
 
     const client: Client = try .connect(io, arena, o.conns);
     defer client.close();
-    try client.play(requests, o, result);
+    try client.play(resp, requests, o, result);
 
     const achieved = @as(f64, @floatFromInt(result.replies)) / @as(f64, @floatFromInt(o.seconds));
     // "Output": an open run counts only at 99% of its target
@@ -454,12 +486,15 @@ test "requests match YCSB's keys and fit the server's line" {
         .{ 999_999, "GET user2744965632448235251\n" },
     };
     for (keys) |k| {
-        const r: Request = try .init(.GET, .b, k[0]);
+        const r: Request(false) = try .init(.GET, .b, k[0]);
         try std.testing.expectEqualStrings(k[1], r.line[0..r.len]);
     }
     // init fails if a line is too long; one with a full 19 digit key is the longest
-    for (0..1000) |i| _ = try Request.init(.SET, .b, i);
-    const r: Request = try .init(.SET, .usr, 0);
+    for (0..1000) |i| {
+        _ = try Request(false).init(.SET, .b, i);
+        _ = try Request(true).init(.SET, .b, i);
+    }
+    const r: Request(false) = try .init(.SET, .usr, 0);
     try std.testing.expectEqualStrings("SET u06284781860667377211 91\n", r.line[0..r.len]);
 }
 
@@ -499,20 +534,55 @@ test "histogram percentiles are within 1/1024 of the exact ones" {
 
 test "replies are matched in order and checked" {
     var c: Conn = .{ .stream = undefined };
-    const get: Request = try .init(.GET, .b, 0);
-    const set: Request = try .init(.SET, .b, 0);
+    const get: Request(false) = try .init(.GET, .b, 0);
+    const set: Request(false) = try .init(.SET, .b, 0);
     try c.ask(&get, 7);
     try c.ask(&set, 8);
     var text: [8]u8 = undefined;
     // record 0's value, split across two reads
-    for (try std.mem.print(&text, "{d}", .{get.want})) |byte| try std.testing.expectEqual(null, try c.take(byte));
-    try std.testing.expectEqual(7, try c.take('\n'));
-    try std.testing.expectEqual(null, try c.take('+'));
-    try std.testing.expectEqual(8, try c.take('\n'));
+    for (try std.mem.print(&text, "{d}", .{get.want})) |byte| try std.testing.expectEqual(null, try c.take(false, byte));
+    try std.testing.expectEqual(7, try c.take(false, '\n'));
+    try std.testing.expectEqual(null, try c.take(false, '+'));
+    try std.testing.expectEqual(8, try c.take(false, '\n'));
     for ([_]u8{ '!', '-' }) |bad| {
         try c.ask(&set, 9);
-        _ = try c.take(bad);
-        try std.testing.expectError(error.WrongReply, c.take('\n'));
+        _ = try c.take(false, bad);
+        try std.testing.expectError(error.WrongReply, c.take(false, '\n'));
     }
-    try std.testing.expectError(error.WrongReply, c.take('\n')); // nothing was asked
+    try std.testing.expectError(error.WrongReply, c.take(false, '\n')); // nothing was asked
+}
+
+test "RESP requests are encoded and replies checked" {
+    const get: Request(true) = try .init(.GET, .b, 0);
+    const set: Request(true) = try .init(.SET, .b, 0);
+    const usr: Request(true) = try .init(.SET, .usr, 0);
+    var text: [16]u8 = undefined;
+    const hit = try std.mem.print(&text, "$3\r\n{d}\r\n", .{get.want});
+    try std.testing.expectEqualStrings("*2\r\n$3\r\nGET\r\n$23\r\nuser6284781860667377211\r\n", get.line[0..get.len]);
+    try std.testing.expectEqualStrings("*3\r\n$3\r\nSET\r\n$23\r\nuser6284781860667377211\r\n", set.line[0 .. set.len - hit.len]);
+    try std.testing.expectEqualStrings(hit, set.line[set.len - hit.len .. set.len]);
+    try std.testing.expectEqualStrings("*3\r\n$3\r\nSET\r\n$21\r\nu06284781860667377211\r\n$2\r\n91\r\n", usr.line[0..usr.len]);
+
+    var c: Conn = .{ .stream = undefined };
+    const Case = struct { *const Request(true), []const u8, bool };
+    for ([_]Case{
+        .{ &get, hit, true },
+        .{ &set, "+OK\r\n", true },
+        .{ &get, "$-1\r\n", false },
+        .{ &get, "_\r\n", false },
+        .{ &get, "$2\r\n99\r\n", false }, // framed, but not the value: those have 3 digits
+        .{ &get, "$2\r\n100\r\n", false },
+        .{ &get, "+OK\r\n", false },
+        .{ &get, "$3\r\n\r\n", false },
+        .{ &set, "-ERR\r\n", false },
+        .{ &set, "+OK\n", false },
+    }) |case| {
+        const request, const reply, const good = case;
+        try c.ask(request, 7);
+        for (reply[0 .. reply.len - 1]) |byte| try std.testing.expectEqual(null, try c.take(true, byte));
+        if (good)
+            try std.testing.expectEqual(7, try c.take(true, '\n'))
+        else
+            try std.testing.expectError(error.WrongReply, c.take(true, '\n'));
+    }
 }
