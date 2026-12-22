@@ -39,10 +39,10 @@ fn simdTokenize(self: *@This(), delimiter: u8) void {
     var mask = simdGetBitMask(self.query, delimiter);
     mask ^= len_mask;
     const count = @popCount(mask);
+    self.token_count = count;
     for (0..count) |i| {
         const pos = @ctz(mask);
         self.tokens[i] = self.query[prev..pos];
-        self.token_count += 1;
         mask &= mask - 1;
         prev = pos + 1;
     }
@@ -79,4 +79,11 @@ test "simdTokenize" {
     try std.testing.expectEqualStrings("drew", p.tokens[2]);
     try std.testing.expectEqualStrings("a", p.tokens[3]);
     try std.testing.expectEqualStrings("cat", p.tokens[4]);
+}
+
+test "parse resets token_count between calls" {
+    var p: Parser = init();
+    p.parse("SET foo 42");
+    p.parse("GET foo");
+    try std.testing.expectEqual(2, p.token_count);
 }
