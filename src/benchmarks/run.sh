@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Runs benchmark cells, each repetition against a fresh server. Every run goes to stderr, the
-# medians with their range go to stdout. Method: docs/research/kv-benchmarks.md, "Runs", "Output"
-# and "Deciding whether a build is faster".
+# medians with their range go to stdout.
 #
 # From the repository root:
 #   src/benchmarks/run.sh [-n repetitions] [-w warm-up s] [-d measured s] [-s "old/kvz new/kvz"] [cell ...]
@@ -16,7 +15,7 @@ set -euo pipefail
 [[ ${KVZ_BENCH_NETNS:-} ]] ||
     KVZ_BENCH_NETNS=1 exec unshare -rn sh -c 'ip link set lo up && exec "$@"' sh "$0" "$@"
 
-# "Runs": two separate performance cores of a Core Ultra 7 155U; see `lscpu -e` elsewhere
+# two separate performance cores of a Core Ultra 7 155U; see `lscpu -e` elsewhere
 SERVER_CPU=0
 CLIENT_CPU=2
 

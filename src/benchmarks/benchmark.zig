@@ -1,16 +1,15 @@
 //! Load generator for a running kvz server, or with --resp a Redis-compatible one: YCSB A/B/C
-//! mixes and a pool shaped like Facebook's USR. Workloads, constants and method are the "Recommendation" of
-//! docs/research/kv-benchmarks.md; section names in comments refer to that note.
+//! mixes and a pool shaped like Facebook's USR.
 const std = @import("std");
 const linux = std.os.linux;
 
-// "Workloads"
+// records loaded before a run
 const RECORDS = 1_000_000;
-// "Client", step 1: YCSB workload_template's operationcount, repeated when it runs out
+// YCSB workload_template's operationcount, repeated when it runs out
 const OPERATIONS = 3_000_000;
-// "Client", step 2
+// pipeline depth while loading the records
 const LOAD_PIPELINE = 30;
-// "Client": an open run with this many unanswered requests on a connection is overloaded
+// an open run with this many unanswered requests on a connection is overloaded
 const MAX_IN_FLIGHT = 4096;
 const STALL_NS = 10 * std.time.ns_per_s;
 
@@ -85,7 +84,7 @@ fn Request(comptime resp: bool) type {
     };
 }
 
-// "Key generator": YCSB's FNV-1a and scrambled zipfian
+// YCSB's FNV-1a and scrambled zipfian
 fn fnv(v: u64) u64 {
     var h: u64 = 0xCBF29CE484222325;
     for (0..8) |i| h = (h ^ ((v >> @intCast(8 * i)) & 0xff)) *% 1099511628211;
@@ -113,7 +112,7 @@ fn nextRecord(random: std.Random) u64 {
     }
 }
 
-/// "Histogram": log-linear, error at most 1/1024.
+/// Log-linear, error at most 1/1024.
 const Histogram = struct {
     counts: [27_648]u64 = @splat(0),
     total: u64 = 0,
@@ -447,7 +446,7 @@ fn run(comptime resp: bool, init: std.process.Init, o: Options) !void {
     try client.play(resp, requests, o, result);
 
     const achieved = @as(f64, @floatFromInt(result.replies)) / @as(f64, @floatFromInt(o.seconds));
-    // "Output": an open run counts only at 99% of its target
+    // an open run counts only at 99% of its target
     if (achieved < 0.99 * @as(f64, @floatFromInt(o.rate))) {
         std.debug.print("achieved {d:.0} of {d} requests/s\n", .{ achieved, o.rate });
         return error.BelowTarget;
