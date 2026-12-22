@@ -24,8 +24,6 @@ src/benchmarks/run.sh -n 3 b:closed:1:{1,30}    # while developing, about 5 minu
 
 Each run starts a fresh server on CPU 0 and the client on CPU 2, in a private network namespace, loads 1,000,000 records, warms up for 10 s and measures for 30 s. Every reply is checked, and a wrong one fails the run. The script prints the median and range of the repetitions; the options and the cell format are at the top of [run.sh](src/benchmarks/run.sh).
 
-**The server handles one connection at a time**, so the default cells with 50 connections fail today. Until that changes, use `{a,b,c,usr}:closed:1:{1,30} b:open:1:{10,50,80}%` (about 80 minutes).
-
 To compare two builds, build each into its own `--prefix` and alternate between them. Ten runs each are needed for a verdict. Compare a build with itself first to see the noise:
 
 ```sh
@@ -73,7 +71,7 @@ nc localhost 25556
 
 ## V2 — SIMD & Cache-Friendly Redesign
 
-The core hashmap and parser are designed to be cache-friendly and use SIMD. Performance should improve further once Zig 0.16 lands `std.Io.Uring` socket support, which is currently not implemented.
+The core hashmap and parser are designed to be cache-friendly and use SIMD. One thread serves up to about 1000 connections with `io_uring`, using `std.os.linux.IoUring` directly because `std.Io.Uring` has no TCP support yet. It needs **Linux 6.1 or newer** with `io_uring` enabled.
 
 ### Disclaimers
 
