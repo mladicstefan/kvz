@@ -3,6 +3,7 @@ const expect = std.testing.expect;
 const expectError = std.testing.expectError;
 
 const Store = @import("Store.zig");
+const SwissTable = @import("SwissTable.zig");
 
 const Dispatcher = @This();
 const HandlerFn = *const fn (tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Writer.Error!void;
@@ -79,6 +80,7 @@ fn getHandler(tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Wr
     try out.print("{d}\n", .{val});
 }
 fn putHandler(tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (tokens[1].len > SwissTable.MAX_KEY_LEN) return out.writeAll("!\n");
     const val = std.fmt.parseInt(u64, tokens[2], 10) catch return out.writeAll("!\n");
     store.put(tokens[1], val) catch return out.writeAll("!\n");
     try out.writeAll("+\n");
@@ -88,7 +90,6 @@ fn delHandler(tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Wr
 }
 
 test "replies" {
-    const SwissTable = @import("SwissTable.zig");
     const store = try SwissTable.init(4, std.testing.allocator, std.testing.io);
     defer @as(*SwissTable, @ptrCast(@alignCast(store.ptr))).deinit();
 
