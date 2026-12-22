@@ -33,22 +33,29 @@ fn handleClient(io: std.Io, stream: std.Io.net.Stream, store: *Store) !void {
     var read_buffer: [4096]u8 = undefined;
     var stream_reader = s.reader(io, &read_buffer);
     const rdr = &stream_reader.interface;
+    var write_buffer: [4096]u8 = undefined;
+    var stream_writer = s.writer(io, &write_buffer);
+    const replies = &stream_writer.interface;
     var parser = Parser.init();
     while (true) {
+        // no complete request left in the buffer: the next read may block
+        if (std.mem.findScalar(u8, rdr.buffered(), '\n') == null) replies.flush() catch break;
         var out_buf: [1024]u8 = undefined;
         var out: std.Io.Writer = .fixed(&out_buf);
-        _ = rdr.streamDelimiter(&out, '\n') catch break;
+        _ = rdr.streamDelimiter(&out, '\n') catch |err| {
+            if (err != error.WriteFailed) break;
+            // line longer than out_buf: skip its tail to stay in sync
+            _ = rdr.discardDelimiterInclusive('\n') catch break;
+            replies.writeAll("!\n") catch break;
+            continue;
+        };
         _ = rdr.toss(1);
         const query = out.buffered();
-        if (query.len == 0) continue;
-        parser.parse(query) catch |err| {
-            std.debug.print("parse err: {}\n", .{err});
+        parser.parse(query) catch {
+            replies.writeAll("!\n") catch break;
             continue;
         };
-        Dispatcher.dispatch(parser.tokens[0..parser.token_count], store.*) catch |err| {
-            std.debug.print("dispatch err: {}\n", .{err});
-            continue;
-        };
+        Dispatcher.dispatch(parser.tokens[0..parser.token_count], store.*, replies) catch break;
     }
 }
 

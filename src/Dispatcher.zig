@@ -5,7 +5,7 @@ const expectError = std.testing.expectError;
 const Store = @import("Store.zig");
 
 const Dispatcher = @This();
-const HandlerFn = *const fn (tokens: [][]const u8, store: Store) void;
+const HandlerFn = *const fn (tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Writer.Error!void;
 
 cmd_table: [16]u8,
 handlers: [4]HandlerFn,
@@ -40,11 +40,6 @@ const DEL_VEC: @Vector(MAX_CMD_LEN, u8) = blk: {
 const HANDLERS: [3]HandlerFn = .{ getHandler, putHandler, delHandler };
 const MIN_TOKENS: [3]usize = .{ 2, 3, 2 };
 
-const DispatchError = error{
-    UnknownCommand,
-    MissingArgument,
-};
-
 fn simdEqlCMDIgnoreCaseVec(a: []const u8, comptime b: @Vector(MAX_CMD_LEN, u8), comptime b_len: u8) bool {
     if (a.len != b_len) return false;
     if (a.len > MAX_CMD_LEN) return false;
@@ -59,7 +54,7 @@ fn simdEqlCMDIgnoreCaseVec(a: []const u8, comptime b: @Vector(MAX_CMD_LEN, u8), 
     return @reduce(.And, (vec | comptime_mask) == b_lowered);
 }
 
-pub fn dispatch(tokens: [][]const u8, store: Store) DispatchError!void {
+pub fn dispatch(tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Writer.Error!void {
     const cmds = comptime .{
         .{ GET_VEC, 3, 0b0001 },
         .{ SET_VEC, 3, 0b0010 },
@@ -73,29 +68,56 @@ pub fn dispatch(tokens: [][]const u8, store: Store) DispatchError!void {
         }
     }
 
-    if (match_mask == 0) return DispatchError.UnknownCommand;
+    if (match_mask == 0) return out.writeAll("!\n");
     const index = @ctz(match_mask);
-    if (tokens.len < MIN_TOKENS[index]) return DispatchError.MissingArgument;
-    HANDLERS[index](tokens, store);
+    if (tokens.len < MIN_TOKENS[index]) return out.writeAll("!\n");
+    return HANDLERS[index](tokens, store, out);
 }
 
-fn getHandler(tokens: [][]const u8, store: Store) void {
-    const val = store.get(tokens[1]);
-    _ = val;
+fn getHandler(tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    const val = store.get(tokens[1]) orelse return out.writeAll("-\n");
+    try out.print("{d}\n", .{val});
 }
-fn putHandler(tokens: [][]const u8, store: Store) void {
-    const val = std.fmt.parseInt(u64, tokens[2], 10) catch return;
-    store.put(tokens[1], val) catch return;
+fn putHandler(tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    const val = std.fmt.parseInt(u64, tokens[2], 10) catch return out.writeAll("!\n");
+    store.put(tokens[1], val) catch return out.writeAll("!\n");
+    try out.writeAll("+\n");
 }
-fn delHandler(tokens: [][]const u8, store: Store) void {
-    _ = store.del(tokens[1]);
+fn delHandler(tokens: [][]const u8, store: Store, out: *std.Io.Writer) std.Io.Writer.Error!void {
+    try out.writeAll(if (store.del(tokens[1])) "+\n" else "-\n");
+}
+
+test "replies" {
+    const SwissTable = @import("SwissTable.zig");
+    const store = try SwissTable.init(4, std.testing.allocator, std.testing.io);
+    defer @as(*SwissTable, @ptrCast(@alignCast(store.ptr))).deinit();
+
+    const lines = [_][3][]const u8{
+        .{ "GET", "a", "" },
+        .{ "SET", "a", "18446744073709551615" },
+        .{ "GET", "a", "" },
+        .{ "SET", "a", "x" },
+        .{ "DEL", "a", "" },
+        .{ "DEL", "a", "" },
+        .{ "NOPE", "a", "" },
+    };
+    var buf: [64]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buf);
+    for (lines) |line| {
+        var tokens = line;
+        try dispatch(&tokens, store, &out);
+    }
+    try std.testing.expectEqualStrings("-\n+\n18446744073709551615\n!\n+\n-\n!\n", out.buffered());
 }
 
 test "dispatch rejects missing arguments" {
+    var buf: [6]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buf);
     var tokens = [_][]const u8{ "SET", "foo" };
-    try expectError(error.MissingArgument, dispatch(&tokens, undefined));
+    try dispatch(&tokens, undefined, &out);
     tokens[0] = "GET";
-    try expectError(error.MissingArgument, dispatch(tokens[0..1], undefined));
+    try dispatch(tokens[0..1], undefined, &out);
     tokens[0] = "DEL";
-    try expectError(error.MissingArgument, dispatch(tokens[0..1], undefined));
+    try dispatch(tokens[0..1], undefined, &out);
+    try std.testing.expectEqualStrings("!\n!\n!\n", out.buffered());
 }

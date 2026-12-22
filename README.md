@@ -4,6 +4,17 @@ A toy key-value store server written in **Zig nightly**, built as a learning pro
 
 > **⚠️ Important caveat:** Network latency — the primary bottleneck for real-world databases — is not simulated in these benchmarks. This is a fun toy project, not a production system, and I've probably made many mistakes along the way. Take all comparisons with a grain of salt.
 
+## Protocol
+
+One request per line, one reply line per request, in order. Keys are text, values are `u64`.
+
+| Request | Reply |
+|---|---|
+| `GET key` | the value, or `-` if missing |
+| `SET key value` | `+` |
+| `DEL key` | `+` if removed, `-` if missing |
+| anything invalid | `!` |
+
 ---
 
 ## V1 — Naive Implementation
