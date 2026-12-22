@@ -11,8 +11,8 @@ pub fn simdEqlIgnoreCase(a: []const u8, b: []const u8) bool {
 
     const len = a.len;
 
-    var buf1: [MAX_LEN]u8 = [_]u8{0} ** MAX_LEN;
-    var buf2: [MAX_LEN]u8 = [_]u8{0} ** MAX_LEN;
+    var buf1: [MAX_LEN]u8 = @splat(0);
+    var buf2: [MAX_LEN]u8 = @splat(0);
 
     @memcpy(buf1[0..len], a[0..len]);
     @memcpy(buf2[0..len], b[0..len]);
@@ -46,8 +46,8 @@ pub fn simdEql(a: []const u8, b: []const u8) bool {
 
     const len = a.len;
 
-    var buf1: [MAX_LEN]u8 = [_]u8{0} ** MAX_LEN;
-    var buf2: [MAX_LEN]u8 = [_]u8{0} ** MAX_LEN;
+    var buf1: [MAX_LEN]u8 = @splat(0);
+    var buf2: [MAX_LEN]u8 = @splat(0);
 
     @memcpy(buf1[0..len], a[0..len]);
     @memcpy(buf2[0..len], b[0..len]);

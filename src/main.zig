@@ -3,7 +3,6 @@ const debug = std.debug.print;
 const posix = std.posix;
 const log = std.log.debug;
 const expect = std.testing.expect;
-const assert = std.debug.assert;
 
 const Dispatcher = @import("Dispatcher.zig");
 const Parser = @import("Parser.zig");
@@ -13,8 +12,8 @@ const builtin = @import("builtin");
 
 comptime {
     const v = builtin.zig_version;
-    if (v.major != 0 or v.minor < 16) {
-        @compileError("requires Zig 0.16.x");
+    if (v.major != 0 or v.minor < 18) {
+        @compileError("requires Zig 0.18.x");
     }
 }
 
@@ -24,19 +23,8 @@ const ClientCtx = struct {
     store: Store, // or whatever type SwissTable.init returns
 };
 
-pub fn main(init: std.process.Init.Minimal) !void {
-    var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
-    defer assert(debug_allocator.deinit() == .ok);
-    const gpa = debug_allocator.allocator();
-
-    var threaded: std.Io.Threaded = .init(gpa, .{
-        .argv0 = .init(init.args),
-        .environ = init.environ,
-    });
-    defer threaded.deinit();
-    const io = threaded.io();
-
-    return serverMain(gpa, io);
+pub fn main(init: std.process.Init) !void {
+    return serverMain(init.gpa, init.io);
 }
 
 fn handleClient(io: std.Io, stream: std.Io.net.Stream, store: *Store) !void {

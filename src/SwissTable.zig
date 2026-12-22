@@ -22,13 +22,13 @@ pub const Hash = u64;
 const FingerPrint = u7;
 
 const Entry = struct { key_len: usize, K: [MAX_KEY_LEN]u8, V: u64 };
-const Metadata = packed struct {
+const Metadata = bitpack struct {
     fingerprint: FingerPrint = free,
     used: u1 = 0,
 
     comptime {
-        std.debug.assert(@sizeOf(Metadata) == 1);
-        std.debug.assert(@bitSizeOf(Metadata) == 8);
+        std.lang.assert(@sizeOf(Metadata) == 1);
+        std.lang.assert(@bitSizeOf(Metadata) == 8);
     }
     const free: FingerPrint = 0;
     const tombstone: FingerPrint = 1;
@@ -275,7 +275,7 @@ test "resize" {
 
     for (0..14) |i| {
         var buf: [8]u8 = undefined;
-        const key = std.fmt.bufPrint(&buf, "{d}", .{i}) catch unreachable;
+        const key = std.mem.print(&buf, "{d}", .{i}) catch unreachable;
         try st.put(key, @intCast(i * 10));
     }
 
@@ -286,7 +286,7 @@ test "resize" {
 
     for (0..14) |i| {
         var buf: [8]u8 = undefined;
-        const key = std.fmt.bufPrint(&buf, "{d}", .{i}) catch unreachable;
+        const key = std.mem.print(&buf, "{d}", .{i}) catch unreachable;
         const val = st.get(key);
         debug("get {s}: {any}\n", .{ key, val });
         try expect(val.? == @as(u64, @intCast(i * 10)));

@@ -1,11 +1,7 @@
 const std = @import("std");
 
-pub fn main() !void {
-    var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
-    const gpa = debug_allocator.allocator();
-    var threaded: std.Io.Threaded = .init(gpa, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
 
     const addr: std.Io.net.IpAddress = try .parse("127.0.0.1", 25556);
     var sock = try addr.connect(io, .{ .mode = .stream });
@@ -21,7 +17,7 @@ pub fn main() !void {
     const start = std.Io.Clock.now(.awake, io);
 
     for (0..N) |i| {
-        const msg = std.fmt.bufPrint(&send_buf, "SET key{d} val{d}\n", .{ i, i }) catch unreachable;
+        const msg = std.mem.print(&send_buf, "SET key{d} val{d}\n", .{ i, i }) catch unreachable;
         try w.interface.writeAll(msg);
     }
 
