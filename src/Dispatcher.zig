@@ -14,7 +14,7 @@ const MAX_CMD_LEN = 4;
 
 // The computations of the @Vec masks for all CMD vecs will be done at compile time :)
 const GET_VEC: @Vector(MAX_CMD_LEN, u8) = blk: {
-    var buf = [_]u8{0} ** MAX_CMD_LEN; //pad with 0's
+    var buf: [MAX_CMD_LEN]u8 = @splat(0); //pad with 0's
     buf[0] = 'g';
     buf[1] = 'e';
     buf[2] = 't';
@@ -22,7 +22,7 @@ const GET_VEC: @Vector(MAX_CMD_LEN, u8) = blk: {
 };
 
 const SET_VEC: @Vector(MAX_CMD_LEN, u8) = blk: {
-    var buf = [_]u8{0} ** MAX_CMD_LEN;
+    var buf: [MAX_CMD_LEN]u8 = @splat(0);
     buf[0] = 's';
     buf[1] = 'e';
     buf[2] = 't';
@@ -30,7 +30,7 @@ const SET_VEC: @Vector(MAX_CMD_LEN, u8) = blk: {
 };
 
 const DEL_VEC: @Vector(MAX_CMD_LEN, u8) = blk: {
-    var buf = [_]u8{0} ** MAX_CMD_LEN;
+    var buf: [MAX_CMD_LEN]u8 = @splat(0);
     buf[0] = 'd';
     buf[1] = 'e';
     buf[2] = 'l';
@@ -50,7 +50,7 @@ fn simdEqlCMDIgnoreCaseVec(a: []const u8, comptime b: @Vector(MAX_CMD_LEN, u8), 
     const comptime_mask: @Vector(MAX_CMD_LEN, u8) = @splat(0x20);
     const b_lowered: @Vector(MAX_CMD_LEN, u8) = comptime b | comptime_mask;
 
-    var buf: [MAX_CMD_LEN]u8 = [_]u8{0} ** MAX_CMD_LEN;
+    var buf: [MAX_CMD_LEN]u8 = @splat(0);
     @memcpy(buf[0..a.len], a[0..a.len]);
     const vec: @Vector(MAX_CMD_LEN, u8) = buf;
 

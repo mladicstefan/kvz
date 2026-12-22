@@ -21,7 +21,7 @@ pub fn init() @This() {
 
 fn simdGetBitMask(query: []const u8, delimiter: u8) u32 {
     const len = query.len;
-    var buf: [MAX_LEN]u8 = [_]u8{0} ** MAX_LEN;
+    var buf: [MAX_LEN]u8 = @splat(0);
     @memcpy(buf[0..len], query[0..len]);
 
     const query_vec: @Vector(MAX_LEN, u8) = buf;
