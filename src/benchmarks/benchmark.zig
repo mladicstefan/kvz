@@ -53,7 +53,7 @@ const Workload = enum {
 };
 
 const Request = struct {
-    line: [32]u8, // the server takes 31 bytes and '\n'
+    line: [32]u8, // the longest is 31 bytes and '\n'
     len: u8,
     /// The value a GET must return; 0 for a SET, which must return "+".
     want: u16,

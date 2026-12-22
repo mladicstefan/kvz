@@ -39,7 +39,7 @@ const Conn = struct {
     in: [RECV_SIZE]u8 = undefined,
     /// Start of a request whose newline has not arrived. One byte longer than the parser
     /// accepts, so an over-long line is still rejected after its tail is dropped.
-    line: [32]u8 = undefined,
+    line: [Parser.MAX_LEN]u8 = undefined,
     line_len: usize = 0,
     /// Replies not yet accepted by the socket; a send in flight always covers a prefix.
     out: [2 * MAX_REPLIES]u8 = undefined,
@@ -208,11 +208,15 @@ pub fn serverMain(gpa: std.mem.Allocator, io: std.Io) !void {
 test "a request may be split at any byte" {
     const store = try SwissTable.init(4, std.testing.allocator, std.testing.io);
     defer @as(*SwissTable, @ptrCast(@alignCast(store.ptr))).deinit();
-    const long: [40]u8 = @splat('x');
+    // deletes `a` if it is cut off instead of rejected
+    const long = "DEL a " ++ @as([Parser.MAX_LEN - "DEL a ".len]u8, @splat('x'));
+    const key: [32]u8 = @splat('k');
     const huge: [1500]u8 = @splat('y');
     const input = "SET a 18446744073709551615\nGET a\n\nget a\n" ++ long ++ "\nSET a x\nGET\n" ++ huge ++
-        "\nDEL a\nDEL a\nNOPE a\n1 2 3 4 5 6\nSET a 12345678901234567890123\nGET a\nGET";
-    const want = "+\n18446744073709551615\n!\n18446744073709551615\n!\n!\n!\n!\n+\n-\n!\n!\n!\n-\n";
+        "\nDEL a\nDEL a\nNOPE a\n1 2 3 4 5 6\nSET a 12345678901234567890123\nGET a\n" ++
+        "SET " ++ key ++ " 18446744073709551615\nGET " ++ key ++ "\nSET " ++ key ++ "k 1\nGET " ++ key ++ "\nGET";
+    const want = "+\n18446744073709551615\n!\n18446744073709551615\n!\n!\n!\n!\n+\n-\n!\n!\n!\n-\n" ++
+        "+\n18446744073709551615\n!\n18446744073709551615\n";
 
     var conn: Conn = .{};
     for (0..input.len + 1) |i| {

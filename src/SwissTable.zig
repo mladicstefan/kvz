@@ -7,7 +7,7 @@ const expect = std.testing.expect;
 const SimdStrings = @import("SIMDStrings.zig");
 const Store = @import("Store.zig");
 
-const MAX_KEY_LEN = 32;
+pub const MAX_KEY_LEN = 32;
 const GROUP_SIZE = 16;
 
 const SwissTable = @This();
@@ -216,7 +216,7 @@ pub fn del(self: *@This(), key: []const u8) bool {
 }
 
 pub fn put(self: *@This(), key: []const u8, value: u64) error{OutOfMemory}!void {
-    std.lang.assert(key.len <= MAX_KEY_LEN); //the parser rejects longer lines
+    std.lang.assert(key.len <= MAX_KEY_LEN); //the dispatcher rejects longer keys
     const hash = hashIt(self.seed, key);
     if (lookup(self.*, key, hash)) |i| {
         self.slots[i].V = value;

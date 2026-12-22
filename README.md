@@ -39,7 +39,7 @@ src/benchmarks/run.sh -s "old/bin/kvz new/bin/kvz" b:closed:1:{1,30}
 
 The research behind every parameter is in `docs/research/kv-benchmarks.md`.
 
-- **Values are 3 digits (2 for `usr`)**, because a request line holds 31 bytes. YCSB's records are 1 KB.
+- **Values are 3 digits (2 for `usr`)**, to stay comparable with earlier runs; a request line holds 63 bytes. YCSB's records are 1 KB.
 - **You may say:** "YCSB workload B operation mix and request distribution (zipfian 0.99, 1,000,000 records), 3-digit integer values instead of 1 KB records, native Zig client, loopback, one server core", with the connections and pipeline depth.
 - **You may not say:** "YCSB result", or compare with published YCSB or Redis numbers. `usr` does not reproduce Facebook's workload.
 - `closed` cells give maximum throughput. Their latency is not the server's latency. For that, use `open` cells, which measure from when each request was due.
