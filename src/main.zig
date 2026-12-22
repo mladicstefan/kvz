@@ -63,6 +63,8 @@ pub fn serverMain(gpa: std.mem.Allocator, io: std.Io) !void {
     const PORT = 25556;
     const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", PORT);
     var server = try std.Io.net.IpAddress.listen(&address, io, .{ .reuse_address = true });
+    // accepted sockets inherit it; without it a reply waits for the ACK of the one before, up to 40 ms
+    try std.posix.setsockopt(server.socket.handle, std.posix.IPPROTO.TCP, std.posix.TCP.NODELAY, &std.mem.toBytes(@as(c_int, 1)));
     log("Listening on port:{d}...\n", .{PORT});
 
     var store = try SwissTable.init(10, gpa, io);
