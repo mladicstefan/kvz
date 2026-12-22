@@ -73,6 +73,36 @@ These runs send workload `b` at a fixed rate over 50 connections. They time each
 
 The slowest request in almost every run took 3.0 ms, whatever the load. Other programs were running on the two benchmark cores, so the 99th percentile here does not describe the server. A shorter run at commit 24ec86b, with turbo on and less else running, measured a 99th percentile of 35 µs at 37,700 requests per second.
 
+## Comparison with Valkey
+
+[Valkey](https://github.com/valkey-io/valkey) 9.2.2 ran on the same core as kvz, under the same client, workloads, connections and pipeline depths. The client spoke the Redis protocol to Valkey. The runs alternated between the two servers, 10 runs each.
+
+| Workload | Connections | Pipeline depth | kvz requests per second | Valkey requests per second | kvz divided by Valkey |
+|---|---|---|---|---|---|
+| `b` | 1 | 1 | 62,076 | 49,214 | 1.26 |
+| `b` | 50 | 1 | 158,583 | 123,316 | 1.29 |
+| `b` | 50 | 30 | 1,900,304 | 847,984 | 2.24 |
+| `a` | 50 | 30 | 2,077,056 | 740,760 | 2.80 |
+| `c` | 50 | 30 | 1,661,596 | 735,395 | 2.26 |
+
+In every row, each kvz run was faster than each Valkey run. The machine was busier than during the runs above, with compilers and a virtual machine running, so the ratios are more reliable than the absolute figures. The first row loads neither server fully.
+
+At a fixed 61,658 requests per second, the median latency was 23 µs for kvz and 38 µs for Valkey. The 99th percentiles, 1.8 ms and 2.2 ms, showed no difference that the test could confirm.
+
+After loading 1,000,000 records, kvz held 101 MB of memory and Valkey held 77 MB.
+
+The comparison is unequal in these ways:
+
+- Valkey is a general server with data types, expiry, eviction and replication. kvz has three commands, keys of up to 32 bytes and `u64` values.
+- Each server speaks its own protocol. A `GET` is 28 bytes for kvz and 43 bytes for Valkey.
+- Valkey was built from source with its defaults and started with `--save "" --appendonly no`. Its threaded I/O mode was not tested.
+
+To repeat it, put `valkey-server` on `PATH` and run:
+
+```sh
+src/benchmarks/run.sh -s "zig-out/bin/kvz src/benchmarks/valkey.sh" b:closed:50:{1,30}
+```
+
 ## Running the benchmark
 
 ```sh
@@ -99,7 +129,7 @@ Close other programs first. Anything else on CPUs 0 to 3 shows up in the slowest
 
 The paper does not publish the popularity skew of the USR pool. The `usr` workload assumes the same zipfian as YCSB, so it does not reproduce Facebook's workload.
 
-Values are 3 digits, and 2 digits for `usr`. YCSB's records are 1 KB. The research behind every parameter is in [docs/research/kv-benchmarks.md](docs/research/kv-benchmarks.md).
+Values are 3 digits, and 2 digits for `usr`. YCSB's records are 1 KB.
 
 ### Describing a result
 
