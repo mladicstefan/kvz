@@ -239,6 +239,11 @@ pub fn put(self: *@This(), key: []const u8, value: u64) error{OutOfMemory}!void 
             self.size += 1;
             const capacity = @as(usize, 1) << @as(std.math.Log2Int(usize), @intCast(self.capacity_log2));
             if (self.size + self.tombstones >= capacity * 7 / 8) {
+                //keep the last empty slots free, without one a probe never ends
+                errdefer {
+                    self.control[slot_idx] = .{};
+                    self.size -= 1;
+                }
                 try self.resize();
             }
             return;
@@ -255,17 +260,22 @@ fn resize(self: *@This()) error{OutOfMemory}!void {
     //mostly tombstones: same capacity, the rehash alone clears them
     const new_capacity_log2 = self.capacity_log2 + @intFromBool(self.size >= old_capacity / 2);
     const new_capacity = @as(usize, 1) << @as(std.math.Log2Int(usize), @intCast(new_capacity_log2));
-    self.capacity_log2 = new_capacity_log2;
+
+    const new_control = try self.allocator.alloc(Metadata, new_capacity);
+    const new_slots = self.allocator.alloc(Entry, new_capacity) catch |err| {
+        self.allocator.free(new_control);
+        return err;
+    };
+    @memset(new_control, Metadata{ .fingerprint = Metadata.free, .used = 0 });
 
     const old_control = self.control;
     const old_slots = self.slots;
     defer self.allocator.free(old_slots);
     defer self.allocator.free(old_control);
 
-    self.control = try self.allocator.alloc(Metadata, new_capacity);
-    @memset(self.control, Metadata{ .fingerprint = Metadata.free, .used = 0 });
-    self.slots = try self.allocator.alloc(Entry, new_capacity);
-
+    self.capacity_log2 = new_capacity_log2;
+    self.control = new_control;
+    self.slots = new_slots;
     self.size = 0;
     self.tombstones = 0;
 
@@ -435,5 +445,29 @@ test "delete churn does not exhaust empty slots" {
     try expect(st.capacity_log2 == 6);
     for (10_000 - live..10_000) |i| {
         try expect(st.get(try std.mem.print(&buf, "{d}", .{i})).? == i);
+    }
+}
+
+test "failed resize leaves the table as it was" {
+    const live = 13; // one more put triggers the resize
+    const keys = "abcdefghijklmnopqrstuvwxyz";
+    // init allocates twice, so these fail the first and the second allocation of the resize
+    for (2..4) |fail_index| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_index });
+        var st = try initInternal(4, failing.allocator(), std.testing.io);
+        defer st.deinitInternal();
+
+        for (0..live) |i| try st.put(keys[i..][0..1], i);
+        for (live..keys.len) |i| {
+            try std.testing.expectError(error.OutOfMemory, st.put(keys[i..][0..1], i));
+            try expect(st.get(keys[i..][0..1]) == null);
+        }
+        try expect(st.size == live and st.capacity_log2 == 4);
+        for (0..live) |i| try expect(st.get(keys[i..][0..1]).? == i);
+
+        failing.fail_index = std.math.maxInt(usize);
+        for (live..keys.len) |i| try st.put(keys[i..][0..1], i);
+        try expect(st.size == keys.len);
+        for (0..keys.len) |i| try expect(st.get(keys[i..][0..1]).? == i);
     }
 }
