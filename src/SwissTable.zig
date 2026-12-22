@@ -13,6 +13,7 @@ const GROUP_SIZE = 16;
 const SwissTable = @This();
 capacity_log2: u8, //needs to be power of 2, realloc when ~87.5% full
 size: u32, //how many elements in the map, double check if u32 later
+tombstones: u32 = 0,
 control: []Metadata,
 slots: []Entry,
 allocator: std.mem.Allocator,
@@ -202,7 +203,13 @@ pub fn get(self: @This(), key: []const u8) ?u64 {
 pub fn del(self: *@This(), key: []const u8) bool {
     const hash = hashIt(self.seed, key);
     const idx = lookup(self.*, key, hash) orelse return false;
-    self.control[idx].remove();
+    if (self.matchEmpty(idx / GROUP_SIZE) != 0) {
+        //no probe ever went past a group with an empty slot, so no tombstone needed
+        self.control[idx] = .{};
+    } else {
+        self.control[idx].remove();
+        self.tombstones += 1;
+    }
     self.size -= 1;
     return true;
 }
@@ -231,7 +238,7 @@ pub fn put(self: *@This(), key: []const u8, value: u64) error{OutOfMemory}!void 
             self.control[slot_idx].fill(H2);
             self.size += 1;
             const capacity = @as(usize, 1) << @as(std.math.Log2Int(usize), @intCast(self.capacity_log2));
-            if (self.size >= capacity * 7 / 8) {
+            if (self.size + self.tombstones >= capacity * 7 / 8) {
                 try self.resize();
             }
             return;
@@ -245,7 +252,8 @@ pub fn put(self: *@This(), key: []const u8, value: u64) error{OutOfMemory}!void 
 
 fn resize(self: *@This()) error{OutOfMemory}!void {
     const old_capacity = @as(usize, 1) << @as(std.math.Log2Int(usize), @intCast(self.capacity_log2));
-    const new_capacity_log2 = self.capacity_log2 + 1;
+    //mostly tombstones: same capacity, the rehash alone clears them
+    const new_capacity_log2 = self.capacity_log2 + @intFromBool(self.size >= old_capacity / 2);
     const new_capacity = @as(usize, 1) << @as(std.math.Log2Int(usize), @intCast(new_capacity_log2));
     self.capacity_log2 = new_capacity_log2;
 
@@ -259,6 +267,7 @@ fn resize(self: *@This()) error{OutOfMemory}!void {
     self.slots = try self.allocator.alloc(Entry, new_capacity);
 
     self.size = 0;
+    self.tombstones = 0;
 
     for (0..old_capacity) |i| {
         if (old_control[i].isUsed()) {
@@ -398,4 +407,33 @@ test "swisstable create and destroy / avalanche effect" {
     const seed = try randomSeed(io);
     try expect(hashIt(seed, "Hello") == hashIt(seed, "Hello"));
     defer st.deinitInternal();
+}
+
+test "delete churn does not exhaust empty slots" {
+    var st = try initInternal(6, std.testing.allocator, std.testing.io);
+    defer st.deinitInternal();
+
+    // same key over and over
+    for (0..1000) |i| {
+        try st.put("same", i);
+        try expect(st.get("same").? == i);
+        try expect(st.del("same"));
+    }
+
+    // always a new key, sliding window of 30 live ones
+    const live = 30;
+    var buf: [16]u8 = undefined;
+    for (0..10_000) |i| {
+        try st.put(try std.mem.print(&buf, "{d}", .{i}), i);
+        if (i >= live) try expect(st.del(try std.mem.print(&buf, "{d}", .{i - live})));
+        try expect(st.get("missing") == null);
+    }
+
+    var used: usize = 0;
+    for (st.control) |c| used += @intFromBool(c.isUsed());
+    try expect(st.size == live and used == live);
+    try expect(st.capacity_log2 == 6);
+    for (10_000 - live..10_000) |i| {
+        try expect(st.get(try std.mem.print(&buf, "{d}", .{i})).? == i);
+    }
 }
