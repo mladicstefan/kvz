@@ -38,9 +38,11 @@ const DEL_VEC: @Vector(MAX_CMD_LEN, u8) = blk: {
 };
 
 const HANDLERS: [3]HandlerFn = .{ getHandler, putHandler, delHandler };
+const MIN_TOKENS: [3]usize = .{ 2, 3, 2 };
 
 const DispatchError = error{
     UnknownCommand,
+    MissingArgument,
 };
 
 fn simdEqlCMDIgnoreCaseVec(a: []const u8, comptime b: @Vector(MAX_CMD_LEN, u8), comptime b_len: u8) bool {
@@ -73,6 +75,7 @@ pub fn dispatch(tokens: [][]const u8, store: Store) DispatchError!void {
 
     if (match_mask == 0) return DispatchError.UnknownCommand;
     const index = @ctz(match_mask);
+    if (tokens.len < MIN_TOKENS[index]) return DispatchError.MissingArgument;
     HANDLERS[index](tokens, store);
 }
 
@@ -86,4 +89,13 @@ fn putHandler(tokens: [][]const u8, store: Store) void {
 }
 fn delHandler(tokens: [][]const u8, store: Store) void {
     _ = store.del(tokens[1]);
+}
+
+test "dispatch rejects missing arguments" {
+    var tokens = [_][]const u8{ "SET", "foo" };
+    try expectError(error.MissingArgument, dispatch(&tokens, undefined));
+    tokens[0] = "GET";
+    try expectError(error.MissingArgument, dispatch(tokens[0..1], undefined));
+    tokens[0] = "DEL";
+    try expectError(error.MissingArgument, dispatch(tokens[0..1], undefined));
 }

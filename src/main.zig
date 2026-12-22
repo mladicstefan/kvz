@@ -41,7 +41,10 @@ fn handleClient(io: std.Io, stream: std.Io.net.Stream, store: *Store) !void {
         _ = rdr.toss(1);
         const query = out.buffered();
         if (query.len == 0) continue;
-        parser.parse(query);
+        parser.parse(query) catch |err| {
+            std.debug.print("parse err: {}\n", .{err});
+            continue;
+        };
         Dispatcher.dispatch(parser.tokens[0..parser.token_count], store.*) catch |err| {
             std.debug.print("dispatch err: {}\n", .{err});
             continue;
