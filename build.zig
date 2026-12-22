@@ -34,4 +34,23 @@ pub fn build(b: *std.Build) void {
     const bench_cmd = b.addRunArtifact(bench);
     bench_cmd.addPassthruArgs();
     b.step("bench", "Run the load generator against a running server").dependOn(&bench_cmd.step);
+
+    const test_step = b.step("test", "Run the tests");
+    for ([_][]const u8{
+        "src/Parser.zig",
+        "src/Dispatcher.zig",
+        "src/SwissTable.zig",
+        "src/SIMDStrings.zig",
+        "src/main.zig",
+        "src/benchmarks/benchmark.zig",
+    }) |path| {
+        const tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(path),
+                .target = target,
+                .optimize = optimize,
+            }),
+        });
+        test_step.dependOn(&b.addRunArtifact(tests).step);
+    }
 }

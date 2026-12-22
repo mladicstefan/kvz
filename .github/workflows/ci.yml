@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  # the event name keeps a push from cancelling the weekly run
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mlugg/setup-zig@v2
+        with:
+          # empty means minimum_zig_version from build.zig.zon; the weekly run tries the newest nightly
+          version: ${{ github.event_name == 'schedule' && 'master' || '' }}
+      - run: zig fmt --check build.zig src
+      - run: zig build test --summary all
+      - run: zig build --release=fast

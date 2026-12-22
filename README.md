@@ -12,6 +12,8 @@ nc localhost 25556
 
 The server listens on 127.0.0.1, port 25556.
 
+To run the tests, use `zig build test`.
+
 ## Protocol
 
 A client sends one request per line and gets one reply line per request, in order. Keys are text of up to 32 bytes. Values are `u64` numbers. A request line holds up to 63 bytes. Command names ignore case and keys do not.
